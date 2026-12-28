@@ -22,9 +22,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.dont_write_bytecode = True   # keep the app folder clean (no __pycache__)
 
+from smu import Smu, limits_match  # noqa: E402
+
 # Versioning rule (owner's request): every update adds 1 to the LAST digit; after 9 it rolls over
 # to the next digit, e.g. 1.3.8 -> 1.3.9 -> 1.4.0 ... 1.9.9 -> 2.0.0
-VERSION = "1.5.0"
+VERSION = "1.5.1"
 HOST, PORT = "127.0.0.1", 47816
 BASE = os.path.dirname(os.path.abspath(__file__))
 CFG_DIR = os.path.join(os.environ.get("APPDATA", BASE), "X16Power")
@@ -59,27 +61,12 @@ config = {"mode": "adaptive", "adaptive_low": 40, "adaptive_ac": "performance", 
           "overlay": None,   # filled from OVERLAY_DEFAULT on load
           "tdp_enabled": True, "tdp": {"eco": 15, "balanced": 35, "performance": 54}}
 
-# ---------------------------------------------------------------- RyzenAdj (CPU wattage, needs admin)
-RYZENADJ = os.path.join(BASE, "ryzenadj", "ryzenadj.exe")
+# ---------------------------------------------------------------- CPU wattage (PawnIO, needs admin; see smu.py)
 TDP_MIN, TDP_MAX, TDP_FACTORY = 8, 54, 35   # Ryzen 7 H 255 (Hawk Point) cTDP 35-54W, factory 35W on RX16
-tdp_lock = threading.Lock()
+SMU = Smu()
 
-
-def ryzenadj(*args):
-    if not os.path.exists(RYZENADJ):
-        return None
-    with tdp_lock:
-        r = subprocess.run([RYZENADJ, *args], cwd=os.path.dirname(RYZENADJ), capture_output=True, text=True,
-                           encoding="utf-8", errors="replace", creationflags=NO_WINDOW, timeout=15)
-    return r
-
-
-# Real CPU-core power lives in the SMU "PM table" (ADL can't split CPU vs GPU on Hawk Point).
-# ryzenadj --dump-table reads it; we only do that every 5 s while someone is looking at a power value
-# (window open, or overlay showing CPU/GPU watts) so the background stays at ~0 CPU.
-PM_TABLE_VERSION = "4c0009"                  # Hawk Point layout verified on this RX16
-PM_CORE_POWER = [0x0804 + 4 * i for i in range(8)]   # per-core power, W
-PM_PPT_FAST_VALUE = 0x000C                   # whole-chip power, W
+# Real CPU-core power lives in the SMU power table (ADL can't split CPU vs GPU on Hawk Point). We only read it
+# every 5 s while someone is looking at a power value (window open, or overlay showing CPU/GPU watts).
 POWER_WANTED_UNTIL = 0.0
 UPDATER = None                     # GitHub Releases updater (see updater.py)
 OPEN_EVENT = threading.Event()     # "open the window" request for the exe host (see /api/wait-open)
@@ -90,26 +77,14 @@ def want_power():
     POWER_WANTED_UNTIL = time.time() + 8
 
 
-def read_pm_power():
-    """{'cpu': W, 'chip': W, 'ms': read time} from one ryzenadj --dump-table, or None."""
-    t = time.perf_counter()
-    r = ryzenadj("--dump-table")
-    if r is None or PM_TABLE_VERSION not in r.stdout:
-        return None
-    vals = {}
-    for line in r.stdout.splitlines():
-        cols = [c.strip() for c in line.strip().strip("|").split("|")]
-        if len(cols) == 3 and cols[0].startswith("0x"):
-            try:
-                vals[int(cols[0], 16)] = float(cols[2])
-            except ValueError:
-                pass
-    cores = [vals.get(o) for o in PM_CORE_POWER]
-    chip = vals.get(PM_PPT_FAST_VALUE)
-    if None in cores or chip is None or any(c != c or c < 0 for c in cores):
-        return None
-    return {"cpu": round(sum(cores), 1), "chip": round(chip, 1), "ts": time.time(),
-            "ms": round((time.perf_counter() - t) * 1000)}
+def read_smu():
+    """Reads the power table and publishes it: limits/values in state["ryzen"], watts in state["pm"]."""
+    r = SMU.read()
+    with state_lock:
+        state["ryzen"] = r["info"] if r else None
+        if r and r["cpu"] is not None:
+            state["pm"] = {k: r[k] for k in ("cpu", "chip", "ts", "ms")}
+    return r
 
 
 def pm_loop():
@@ -117,32 +92,9 @@ def pm_loop():
         overlay = overlay_cfg()
         ov_power = overlay["enabled"] and ("power" in overlay["items"].get("cpu", []) or
                                            "power" in overlay["items"].get("gpu", []))
-        if is_admin() and os.path.exists(RYZENADJ) and (time.time() < POWER_WANTED_UNTIL or ov_power):
-            pm = read_pm_power()
-            if pm:
-                with state_lock:
-                    state["pm"] = pm
+        if is_admin() and (time.time() < POWER_WANTED_UNTIL or ov_power):
+            read_smu()
         time.sleep(5)
-
-def ryzen_info():
-    r = ryzenadj("--info")
-    if r is None or r.returncode != 0:
-        return None
-    info = {}
-    for line in r.stdout.splitlines():
-        cols = [c.strip() for c in line.strip().strip("|").split("|")]
-        if len(cols) == 3:
-            try:
-                v = float(cols[1])
-                if v == v and abs(v) != float("inf"):   # skip nan/inf (invalid JSON)
-                    info[cols[0]] = v
-            except ValueError:
-                pass
-    if "Hawk" in r.stdout or "CPU Family" in r.stdout:
-        for line in r.stdout.splitlines():
-            if line.startswith("CPU Family:"):
-                info["family"] = line.split(":", 1)[1].strip()
-    return info
 
 
 def tdp_targets(key):
@@ -156,35 +108,23 @@ def apply_tdp(key):
     if not is_admin():
         return False
     w, fast = tdp_targets(key)
-    r = ryzenadj(f"--stapm-limit={w * 1000}", f"--slow-limit={w * 1000}", f"--fast-limit={fast * 1000}")
-    with state_lock:
-        state["ryzen_last"] = None if r is None else {"rc": r.returncode, "out": (r.stdout + r.stderr)[-600:]}
-    if r is None:
-        return False
-    if r.returncode == 0:
-        return True
-    # ryzenadj 0.19 on this machine sets the limits, then crashes on exit (0xC0000005 in driver cleanup):
-    # trust what the SMU reports instead of the exit code
-    info = ryzen_info()
-    if info:
-        with state_lock:
-            state["ryzen"] = info
-        return abs(info.get("STAPM LIMIT", -1) - w) < 0.5 and abs(info.get("PPT LIMIT FAST", -1) - fast) < 0.5
-    return False
+    ok = SMU.set_limits(w, w, fast)
+    read_smu()
+    return ok
 
 
 def tdp_loop():
     """Reads limits every 30 s and re-applies if firmware reset them (sleep, AC change...).
-    Mode / wattage changes are applied immediately elsewhere; this is only the safety net."""
+    Mode / wattage changes are applied immediately elsewhere; this is only the safety net.
+    It also picks PawnIO up when it gets installed while we're running."""
     while True:
-        if is_admin() and os.path.exists(RYZENADJ):
-            info = ryzen_info()
+        if is_admin():
+            r = read_smu()
             with state_lock:
-                state["ryzen"] = info
                 key = state["effective"]
-            if info and key:
+            if r and key:
                 w, fast = tdp_targets(key)
-                if abs(info.get("STAPM LIMIT", w) - w) > 0.5 or abs(info.get("PPT LIMIT FAST", fast) - fast) > 0.5:
+                if not limits_match(r["info"], w, w, fast):
                     apply_tdp(key)
         time.sleep(30)
 
@@ -740,11 +680,11 @@ class Handler(BaseHTTPRequestHandler):
                     "mode": config["mode"], "config": config, "error": state["error"],
                     "startup": startup_enabled(), "presets": PRESETS,
                     "hw": state["hw"], "hw_hist": state["hw_hist"], "admin": is_admin(),
-                    "ryzen": state["ryzen"], "ryzenadj": os.path.exists(RYZENADJ),
+                    "ryzen": state["ryzen"], "smu_error": SMU.error,
                     "pm_ms": (state.get("pm") or {}).get("ms"),
                     "update": UPDATER.state() if UPDATER else None,
                     "tdp_range": [TDP_MIN, TDP_MAX, TDP_FACTORY],
-                    "version": VERSION, "overlay_fields": OVERLAY_FIELDS, "ryzen_last": state.get("ryzen_last"), "hosted": "--no-tray" in sys.argv,
+                    "version": VERSION, "overlay_fields": OVERLAY_FIELDS, "hosted": "--no-tray" in sys.argv,
                 }
             return self._send(200, body)
         if self.path == "/api/ping":

@@ -20,13 +20,13 @@ using Microsoft.Win32;
 [assembly: AssemblyProduct("RX16 Control Center")]
 [assembly: AssemblyCompany("RX16")]
 [assembly: AssemblyCopyright("RX16")]
-[assembly: AssemblyVersion("1.5.0.0")]
-[assembly: AssemblyFileVersion("1.5.0.0")]
+[assembly: AssemblyVersion("1.5.1.0")]
+[assembly: AssemblyFileVersion("1.5.1.0")]
 
 static class App
 {
     public const string Name = "RX16 Control Center";
-    public const string Version = "1.5.0";
+    public const string Version = "1.5.1";
     public const string Publisher = "RX16";
     public const string ExeName = "RX16 Control Center.exe";
     public const string TaskName = "RX16 Control Center";
@@ -106,6 +106,23 @@ static class Work
         }
         catch { }
         return "";
+    }
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    static extern bool MoveFileEx(string from, string to, int flags);
+
+    /// Up to 1.5.0 RyzenAdj installed inpoutx64 as an always-running driver (known weak: lets programs reach the
+    /// hardware directly). Remove it when upgrading from such a version; only then is it ours to remove.
+    /// (WinRing0 was loaded from app\ryzenadj and unregistered itself, so replacing the files is enough.)
+    public static bool RemoveOldDrivers(string dir)
+    {
+        if (!File.Exists(Path.Combine(dir, @"app\ryzenadj\inpoutx64.dll"))) return false;
+        string sys = Path.Combine(Environment.SystemDirectory, @"drivers\inpoutx64.sys");
+        Run("sc.exe", "stop inpoutx64");
+        Run("sc.exe", "delete inpoutx64");
+        try { File.Delete(sys); } catch { }
+        if (File.Exists(sys)) MoveFileEx(sys, null, 4);   // still loaded: delete it at the next restart
+        return true;
     }
 
     public static long PayloadSize()
@@ -370,7 +387,7 @@ class Wizard : Form
         Para(p, previous != null
             ? "البرنامج مثبّت عندك من قبل. بيتحدّث للإصدار " + App.Version + " وإعداداتك بتبقى مثل ما هي."
             : "هذا المعالج بيثبّت " + App.Name + " الإصدار " + App.Version + " على جهازك.", 62, 48, 10.5f, App.Muted);
-        Para(p, "• مراقبة البطارية ودورات الشحن وعمرها\n• أوضاع الطاقة والتحكم بواط المعالج (RyzenAdj)\n• حرارة وتردد وضغط المعالج وكرت الشاشة\n• الشاشة العائمة، والبرامج الشغالة، والإشعارات\n\nكل شي يشتغل من داخل البرنامج: ما يحتاج Python ولا أي برنامج ثاني.",
+        Para(p, "• مراقبة البطارية ودورات الشحن وعمرها\n• أوضاع الطاقة والتحكم بواط المعالج (PawnIO)\n• حرارة وتردد وضغط المعالج وكرت الشاشة\n• الشاشة العائمة، والبرامج الشغالة، والإشعارات\n\nكل شي يشتغل من داخل البرنامج، ما عدا التحكم بالواط: يحتاج تعريف PawnIO (من pawnio.eu).",
             120, 150, 10.5f);
         Para(p, "اضغط «التالي» عشان تكمل.", 290, 26, 10f, App.Muted);
 
@@ -384,7 +401,7 @@ class Wizard : Form
             mark.SetBounds(28, y - 2, 26, 26); p.Controls.Add(mark);
             var t = Ui.L(r.Item2, 10.5f, App.Text); t.SetBounds(58, y, 614, 24); p.Controls.Add(t);
             var d = Ui.L(r.Item3, 9.5f, App.Muted); d.SetBounds(58, y + 22, 614, 22); p.Controls.Add(d);
-            y += 50;
+            y += 46;
         }
 
         // 3 location
@@ -452,6 +469,10 @@ class Wizard : Form
         bool ryzen = cpu.IndexOf("Ryzen", StringComparison.OrdinalIgnoreCase) >= 0;
         yield return Tuple.Create(ryzen ? 1 : 0, "المعالج: \u200E" + (cpu.Length > 0 ? cpu : "غير معروف"),
             ryzen ? "معالج AMD Ryzen: التحكم بالواط والحساسات تشتغل" : "مو AMD Ryzen: التحكم بالواط وبعض الحساسات ما بتشتغل");
+        bool pawn;
+        using (var k = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64).OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\PawnIO")) pawn = k != null;
+        yield return Tuple.Create(pawn ? 1 : 0, "تعريف PawnIO (للتحكم بالواط)",
+            pawn ? "موجود" : "مو موجود: كل شي يشتغل ما عدا التحكم بالواط، وتقدر تثبّته بعدين من pawnio.eu");
         bool battery = SystemInformation.PowerStatus.BatteryChargeStatus != BatteryChargeStatus.NoSystemBattery;
         yield return Tuple.Create(battery ? 1 : 0, "البطارية", battery ? "موجودة" : "ما فيه بطارية: صفحة البطارية والشحن ما بتشتغل");
     }
@@ -514,6 +535,7 @@ class Wizard : Form
             {
                 Step("إيقاف البرنامج لو كان شغّال…", 2); Log("إيقاف أي نسخة شغّالة من البرنامج");
                 Work.StopRunningApp();
+                if (Work.RemoveOldDrivers(dir)) Log("حذف التعريف القديم inpoutx64");
                 Step("نسخ الملفات…", 5); Log("نسخ الملفات إلى: " + dir);
                 Work.Extract(dir, (pct, name) => Step("نسخ الملفات…  " + name, 5 + pct * 80 / 100));
                 Work.CopyUninstaller(dir); Log("تجهيز إلغاء التثبيت");
@@ -599,6 +621,7 @@ class UpdateForm : Form
             bool taskDisabled = st.Success && st.Groups[1].Value == "false";
 
             Say("إيقاف البرنامج…"); Work.StopRunningApp();
+            Work.RemoveOldDrivers(dir);
             Say("تحديث الملفات…"); Work.Extract(dir, (pct, name) => { });
             Work.CopyUninstaller(dir);
             Work.RegisterUninstall(dir, Work.PayloadSize());

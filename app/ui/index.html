@@ -353,7 +353,7 @@ select{background:var(--panel2);color:var(--text);border:1px solid var(--line2);
           <div class="metric"><div class="k">حرارة الشريحة (SoC)</div><div class="v num" id="d-st">--<small>°C</small></div><div class="bar g"><i id="d-stB"></i></div></div>
           <div class="metric"><div class="k">تردد SoC</div><div class="v num" id="d-sclk">--<small>MHz</small></div><div class="bar g"><i id="d-sclkB"></i></div></div>
         </div>
-        <div class="section-title">حدود الطاقة — RyzenAdj</div>
+        <div class="section-title">حدود طاقة المعالج</div>
         <div class="metrics">
           <div class="metric"><div class="k">الاستهلاك المستمر (STAPM)</div><div class="v num" id="r-stv">--</div><div class="bar"><i id="r-stvB"></i></div></div>
           <div class="metric"><div class="k">حد الدفعات القصيرة (PPT Fast)</div><div class="v num" id="r-fast">--</div><div class="bar"><i id="r-fastB"></i></div></div>
@@ -499,13 +499,14 @@ select{background:var(--panel2);color:var(--text);border:1px solid var(--line2);
           <div class="row"><div class="t"><b>تنبيه البطارية الضعيفة</b><span>يطلع تلقائياً عند 20% و 10% وأنت على البطارية.</span></div><button class="btn" id="testAlert">جرّب الإشعار</button></div>
         </div>
         <div class="card" style="margin-top:16px">
-          <h3>حد واط المعالج<span class="tag">RyzenAdj · Hawk Point</span></h3>
+          <h3>حد واط المعالج<span class="tag">PawnIO · Hawk Point</span></h3>
           <div class="row"><div class="t"><b>التحكم بواط المعالج</b><span>يغيّر حد الطاقة للمعالج حسب الوضع. لو طفيته يرجع للحد الأصلي من المصنع 35W.</span></div><button class="switch" id="tdpSw"></button></div>
           <div id="tdpRows">
             <div class="tdprow"><b>اقتصادي</b><div><input type="range" data-t="eco" min="8" max="54" step="1"><div class="ticks"><span>8W</span><span>35W</span><span>54W</span></div></div><b class="num" id="tv-eco">--</b></div>
             <div class="tdprow"><b>متوسط</b><div><input type="range" data-t="balanced" min="8" max="54" step="1"><div class="ticks"><span>8W</span><span>35W</span><span>54W</span></div></div><b class="num" id="tv-balanced">--</b></div>
             <div class="tdprow"><b>عالي الأداء</b><div><input type="range" data-t="performance" min="8" max="54" step="1"><div class="ticks"><span>8W</span><span>35W</span><span>54W</span></div></div><b class="num" id="tv-performance">--</b></div>
           </div>
+          <div class="note" id="pawnNote" style="margin-top:10px;display:none">التحكم بالواط يحتاج تعريف PawnIO. ثبّته من موقعه الرسمي pawnio.eu، وبعدها يشتغل لحاله خلال نص دقيقة.</div>
           <div class="note" id="tdpNote" style="margin-top:10px">الـ TDP الرسمي للمعالج 45W (وهو اللي يطلع في NZXT)، بس ACEMAGIC ضابطة الجهاز على 35W. أقصى حد 54W، وهو أعلى حد يدعمه المعالج رسمياً. ومع الواط العالي يسخن الجهاز أكثر، والمعالج يقلّل سرعته تلقائياً إذا وصل 100°C.</div>
         </div>
         <div class="card" style="margin-top:16px">
@@ -543,7 +544,7 @@ const EN = {
   "الحرارة":"Temperature","آخر 3 دقائق":"Last 3 minutes","المعالج":"CPU","كرت الشاشة":"GPU","الضغط":"Load",
   "المعالج — AMD Ryzen 7 H 255":"CPU — AMD Ryzen 7 H 255","التردد الحالي":"Current clock","استهلاك الشريحة كاملة":"Whole-chip power",
   "كرت الشاشة — AMD Radeon 780M":"GPU — AMD Radeon 780M","استهلاك الكرت + SoC":"GPU + SoC power","الذاكرة والشريحة":"Memory & SoC","سرعة الرام":"RAM speed",
-  "حرارة الشريحة (SoC)":"SoC temperature","تردد SoC":"SoC clock","حدود الطاقة — RyzenAdj":"Power limits — RyzenAdj",
+  "حرارة الشريحة (SoC)":"SoC temperature","تردد SoC":"SoC clock","حدود طاقة المعالج":"CPU power limits",
   "الاستهلاك المستمر (STAPM)":"Sustained power (STAPM)","حد الدفعات القصيرة (PPT Fast)":"Short boost limit (PPT Fast)",
   "حد الدفعات الطويلة (PPT Slow)":"Long boost limit (PPT Slow)","حد حرارة الأنوية (Tctl)":"Core temp limit (Tctl)",
   "TDP الرسمي من AMD":"Official AMD TDP","مواصفات Ryzen 7 H 255 (اللي يعرضه NZXT)":"Ryzen 7 H 255 spec (what NZXT shows)",
@@ -577,6 +578,7 @@ const EN = {
   "تنبيه البطارية الضعيفة":"Low battery alert","يطلع تلقائياً عند 20% و 10% وأنت على البطارية.":"Shown automatically at 20% and 10% while on battery.",
   "جرّب الإشعار":"Test notification","التحكم بواط المعالج":"CPU power control",
   "يغيّر حد الطاقة للمعالج حسب الوضع. لو طفيته يرجع للحد الأصلي من المصنع 35W.":"Changes the CPU power limit per mode. Turning it off restores the 35W factory limit.",
+  "التحكم بالواط يحتاج تعريف PawnIO. ثبّته من موقعه الرسمي pawnio.eu، وبعدها يشتغل لحاله خلال نص دقيقة.":"Wattage control needs the PawnIO driver. Install it from its official site, pawnio.eu; it starts working by itself within half a minute.",
   "الـ TDP الرسمي للمعالج 45W (وهو اللي يطلع في NZXT)، بس ACEMAGIC ضابطة الجهاز على 35W. أقصى حد 54W، وهو أعلى حد يدعمه المعالج رسمياً. ومع الواط العالي يسخن الجهاز أكثر، والمعالج يقلّل سرعته تلقائياً إذا وصل 100°C.":"The CPU's official TDP is 45W (what NZXT shows), but ACEMAGIC sets this laptop to 35W. The maximum is 54W, the highest the CPU officially supports. Higher wattage runs hotter, and the CPU throttles itself at 100°C.",
   "التحكم بالواط يحتاج صلاحيات مدير: شغّل «تفعيل صلاحيات المدير.bat» مرة وحدة.":"Power control needs admin rights: run «تفعيل صلاحيات المدير.bat» once.",
   "يشتغل مع تشغيل ويندوز":"Start with Windows","يشتغل بالخلفية بدون نافذة عشان الوضع المتكيّف يبقى شغّال.":"Runs in the background without a window so adaptive mode keeps working.",
@@ -925,7 +927,9 @@ function render(){
       r.disabled = !(c.tdp_enabled && S.admin);
       $("tv-" + r.dataset.t).textContent = r.value + "W";
     });
-    if (!S.admin) $("tdpNote").textContent = "التحكم بالواط يحتاج صلاحيات مدير: شغّل «تفعيل صلاحيات المدير.bat» مرة وحدة.";
+    const tn = $("tdpNote"), noDrv = S.admin && S.smu_error === "not_installed";
+    $("pawnNote").style.display = noDrv ? "block" : "none";
+    if (!S.admin) tn.textContent = "التحكم بالواط يحتاج صلاحيات مدير: شغّل «تفعيل صلاحيات المدير.bat» مرة وحدة.";
     const P = S.presets || {};
     const ov = {efficiency:"أفضل كفاءة طاقة", balanced:"متوازن", performance:"أفضل أداء"};
     const bst = ["مطفأ","مفعّل","قوي (Aggressive)"];

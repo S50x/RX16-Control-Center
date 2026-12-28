@@ -1,23 +1,13 @@
 # RX16 Control Center - one-time admin setup (run elevated)
-#  1) tests RyzenAdj (writes ryzenadj-test.txt)
-#  2) registers a logon task that runs the service with highest privileges (no UAC prompt each time)
-#  3) restarts the service elevated
+#  1) registers a logon task that runs the service with highest privileges (no UAC prompt each time)
+#  2) restarts the service elevated
 $ErrorActionPreference = 'Continue'
 $dir = Split-Path -Parent $MyInvocation.MyCommand.Path      # ...\RX16Power\app
 $root = Split-Path -Parent $dir                             # ...\RX16Power (where the exe lives)
 $log = Join-Path $dir 'setup-admin.log'
 "=== $(Get-Date) ===" | Out-File $log -Encoding utf8
 
-# 1) RyzenAdj test
-$ra = Join-Path $dir 'ryzenadj\ryzenadj.exe'
-if (Test-Path $ra) {
-    Push-Location (Split-Path $ra)
-    & $ra --info *>&1 | Out-File (Join-Path $dir 'ryzenadj-test.txt') -Encoding utf8
-    "ryzenadj exit: $LASTEXITCODE" | Out-File $log -Append -Encoding utf8
-    Pop-Location
-}
-
-# 2) logon task with highest privileges
+# 1) logon task with highest privileges
 $exe = Join-Path $root 'RX16 Control Center.exe'
 if (Test-Path $exe) {
     # native host: own name in notifications, restarts the service after updates
@@ -43,7 +33,7 @@ if (Test-Path $exe) {
 }
 Remove-Item (Join-Path $env:APPDATA 'X16Power\open-window.lnk') -ErrorAction SilentlyContinue   # recreated by the app
 
-# 3) restart service elevated
+# 2) restart service elevated
 try { Invoke-RestMethod -Method Post -Uri http://127.0.0.1:47816/api/quit -ContentType 'application/json' -Body '{}' -TimeoutSec 3 | Out-Null } catch {}
 Start-Sleep -Seconds 2
 Get-Process 'RX16 Control Center' -ErrorAction SilentlyContinue | Stop-Process -Force

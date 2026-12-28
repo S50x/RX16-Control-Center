@@ -14,7 +14,7 @@ if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
 New-Item -ItemType Directory $stage | Out-Null
 Copy-Item "$root\RX16 Control Center.exe", "$root\اقرأني.txt", "$root\تفعيل صلاحيات المدير.bat" $stage
 Copy-Item "$root\app" "$stage\app" -Recurse
-Get-ChildItem "$stage\app" -Recurse -Include '__pycache__', '*.log', 'ryzenadj-test.txt' -Force |
+Get-ChildItem "$stage\app" -Recurse -Include '__pycache__', '*.log' -Force |
     Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
 
 $payload = Join-Path $env:TEMP 'rx16-payload.zip'
